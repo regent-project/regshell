@@ -1,6 +1,6 @@
 use crate::parser::ConsoleCommand;
 use crate::state::ConsoleState;
-use regent_sdk::ExpectedState;
+use regent_sdk::DesiredState;
 use regent_sdk::error::RegentError;
 use regent_sdk::state::compliance::ManagedHostStatus;
 use tokio::task::JoinSet;
@@ -80,11 +80,11 @@ impl ConsoleCommandHandler {
             }
         };
 
-        // Build an ExpectedState description from the module invocation
-        let yaml_state = Self::build_expected_state_yaml(module_tag, &params, state.with_sudo);
-        let expected_state = ExpectedState::from_raw_yaml(&yaml_state)?;
+        // Build a DesiredState description from the module invocation
+        let yaml_state = Self::build_desired_state_yaml(module_tag, &params, state.with_sudo);
+        let desired_state = DesiredState::from_raw_yaml(&yaml_state)?;
 
-        // Enforce the expected state on the selected hosts, `forks` at a time
+        // Apply the desired state on the selected hosts, `forks` at a time
         let mut output = String::new();
         let fork_count = state.forks.max(1);
 
@@ -101,11 +101,11 @@ impl ConsoleCommandHandler {
                         )));
                     }
                 };
-                let expected_state = expected_state.clone();
+                let desired_state = desired_state.clone();
 
                 tasks.spawn(async move {
                     let mut managed_host = managed_host;
-                    let result = managed_host.reach_compliance(&expected_state).await;
+                    let result = managed_host.apply_desired_state(&desired_state).await;
                     (managed_host.id().to_string(), result)
                 });
             }
@@ -154,21 +154,25 @@ impl ConsoleCommandHandler {
         }
     }
 
-    /// Build a regent-sdk ExpectedState YAML description from a module invocation.
+    /// Build a regent-sdk DesiredState YAML description from a module invocation.
     ///
     /// The `timeout` parameter is optional and maps to the attribute-level
-    /// `Timeout` field (seconds), defaulting to 30.
-    fn build_expected_state_yaml(
+    /// `Timeout` field: seconds (`60`) or a duration (`2m`), defaulting to 30 seconds.
+    fn build_desired_state_yaml(
         module_tag: &str,
         params: &[(String, String)],
         with_sudo: bool,
     ) -> String {
-        let mut timeout = "30".to_string();
+        let mut timeout = "30s".to_string();
         let mut detail_params: Vec<&(String, String)> = Vec::new();
 
         for param in params {
             if param.0.eq_ignore_ascii_case("timeout") {
-                timeout = param.1.clone();
+                timeout = if param.1.chars().all(|c| c.is_ascii_digit()) {
+                    format!("{}s", param.1)
+                } else {
+                    param.1.clone()
+                };
             } else {
                 detail_params.push(param);
             }
@@ -180,9 +184,9 @@ impl ConsoleCommandHandler {
         yaml.push_str(&format!("    Timeout: {}\n", timeout));
 
         if with_sudo {
-            yaml.push_str("    Privilege: !WithSudo\n");
+            yaml.push_str("    Become: !Sudo\n");
         } else {
-            yaml.push_str("    Privilege: !None\n");
+            yaml.push_str("    Become: !None\n");
         }
 
         yaml.push_str(&format!("    Detail: {}\n", module_tag));
@@ -211,7 +215,7 @@ impl ConsoleCommandHandler {
     ///
     /// Booleans and numbers are emitted bare, strings are single-quoted, and
     /// enum-like values (e.g. `state=present`) are capitalized to match the
-    /// regent-sdk expected-state enums (`State: Present`).
+    /// regent-sdk desired-state enums (`State: Present`).
     fn yaml_scalar(key: &str, value: &str) -> String {
         let value = if key.eq_ignore_ascii_case("state") {
             Self::capitalize(value)
@@ -235,14 +239,14 @@ impl ConsoleCommandHandler {
     }
 
     fn status_text(status: &ManagedHostStatus) -> &'static str {
-        if status.is_already_compliant() {
+        if status.is_compliant() {
             "already compliant"
-        } else if status.is_not_compliant() {
+        } else if status.is_non_compliant() {
             "not compliant"
-        } else if status.is_reach_compliance_success() {
+        } else if status.is_remediated() {
             "compliance reached"
         } else {
-            "failed to reach compliance"
+            "failed to apply the desired state"
         }
     }
 
@@ -261,7 +265,7 @@ Commands:
   exit, quit             Exit the console
 
 Module Execution:
-  <module> key=value ... Build an expected state and enforce it on the
+  <module> key=value ... Build a desired state and apply it on the
                          selected hosts. Modules map to regent-sdk
                          attributes, keys map to their YAML fields.
 
@@ -296,8 +300,8 @@ Examples:
 mod tests {
     use super::*;
     use crate::state::ConsoleState;
-    use regent_sdk::hosts::handlers::{ConnectionMethod, TargetUser};
     use regent_sdk::hosts::managed_host::ManagedHostBuilder;
+    use regent_sdk::hosts::transports::{Connection, TargetUser};
     use std::collections::HashMap;
 
     async fn create_test_state() -> ConsoleState {
@@ -308,7 +312,7 @@ mod tests {
             let builder = ManagedHostBuilder::new(
                 host_id,
                 "localhost",
-                Some(ConnectionMethod::Localhost(TargetUser::current_user())),
+                Some(Connection::Localhost(TargetUser::current_user())),
             );
             let managed_host = builder.build(None).await.unwrap();
             hosts.insert(host_id.to_string(), managed_host);
@@ -497,13 +501,13 @@ mod tests {
     }
 
     #[test]
-    fn test_build_expected_state_yaml_without_sudo() {
+    fn test_build_desired_state_yaml_without_sudo() {
         let params = vec![
             ("package".to_string(), "nginx".to_string()),
             ("state".to_string(), "present".to_string()),
         ];
 
-        let yaml = ConsoleCommandHandler::build_expected_state_yaml("!Apt", &params, false);
+        let yaml = ConsoleCommandHandler::build_desired_state_yaml("!Apt", &params, false);
 
         assert!(yaml.contains("---"));
         assert!(yaml.contains("Attributes:"));
@@ -512,29 +516,29 @@ mod tests {
         assert!(yaml.contains("Detail: !Apt"));
         assert!(yaml.contains("Package: 'nginx'"));
         assert!(yaml.contains("State: 'Present'"));
-        assert!(!yaml.contains("Privilege: !WithSudo"));
+        assert!(!yaml.contains("Become: !Sudo"));
     }
 
     #[test]
-    fn test_build_expected_state_yaml_with_sudo() {
+    fn test_build_desired_state_yaml_with_sudo() {
         let params = vec![("package".to_string(), "nginx".to_string())];
 
-        let yaml = ConsoleCommandHandler::build_expected_state_yaml("!Apt", &params, true);
+        let yaml = ConsoleCommandHandler::build_desired_state_yaml("!Apt", &params, true);
 
-        assert!(yaml.contains("Privilege: !WithSudo"));
+        assert!(yaml.contains("Become: !Sudo"));
         assert!(yaml.contains("Detail: !Apt"));
         assert!(yaml.contains("Package: 'nginx'"));
     }
 
     #[test]
-    fn test_build_expected_state_yaml_emits_bare_scalars() {
+    fn test_build_desired_state_yaml_emits_bare_scalars() {
         let params = vec![
             ("name".to_string(), "nginx".to_string()),
             ("state".to_string(), "started".to_string()),
             ("enabled".to_string(), "true".to_string()),
         ];
 
-        let yaml = ConsoleCommandHandler::build_expected_state_yaml("!Service", &params, false);
+        let yaml = ConsoleCommandHandler::build_desired_state_yaml("!Service", &params, false);
 
         assert!(yaml.contains("Name: 'nginx'"));
         assert!(yaml.contains("State: 'Started'"));
@@ -543,34 +547,34 @@ mod tests {
     }
 
     #[test]
-    fn test_build_expected_state_yaml_supports_timeout_param() {
+    fn test_build_desired_state_yaml_supports_timeout_param() {
         let params = vec![
             ("package".to_string(), "nginx".to_string()),
             ("state".to_string(), "present".to_string()),
             ("timeout".to_string(), "60".to_string()),
         ];
 
-        let yaml = ConsoleCommandHandler::build_expected_state_yaml("!Apt", &params, false);
+        let yaml = ConsoleCommandHandler::build_desired_state_yaml("!Apt", &params, false);
 
         assert!(yaml.contains("Timeout: 60"));
         assert!(yaml.contains("Package: 'nginx'"));
         // The timeout parameter must not leak into the attribute detail
         assert!(!yaml.contains("Timeout: 'nginx'"));
-        let parsed = regent_sdk::ExpectedState::from_raw_yaml(&yaml);
+        let parsed = regent_sdk::DesiredState::from_raw_yaml(&yaml);
         assert!(parsed.is_ok(), "parse failed: {:?}", parsed.err());
     }
 
     #[test]
-    fn test_build_expected_state_yaml_parses_into_expected_state() {
+    fn test_build_desired_state_yaml_parses_into_desired_state() {
         let params = vec![
             ("package".to_string(), "nginx".to_string()),
             ("state".to_string(), "present".to_string()),
         ];
 
-        let yaml = ConsoleCommandHandler::build_expected_state_yaml("!Apt", &params, true);
-        let expected_state = regent_sdk::ExpectedState::from_raw_yaml(&yaml).unwrap();
+        let yaml = ConsoleCommandHandler::build_desired_state_yaml("!Apt", &params, true);
+        let desired_state = regent_sdk::DesiredState::from_raw_yaml(&yaml).unwrap();
 
-        assert_eq!(expected_state.attributes.len(), 1);
+        assert_eq!(desired_state.attributes.len(), 1);
     }
 
     #[test]

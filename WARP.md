@@ -65,8 +65,8 @@ cargo test --lib commands
 
 **ConsoleCommandHandler** (`src/commands.rs`): Command execution logic
 - Executes console commands by updating state or displaying information
-- Converts module invocations to a regent-sdk ExpectedState YAML description
-- Enforces the expected state on the selected hosts via regent-sdk, `forks` hosts at a time
+- Converts module invocations to a regent-sdk DesiredState YAML description
+- Applies the desired state on the selected hosts via regent-sdk, `forks` hosts at a time
 - Injects user variables into each host's template context
 - Returns formatted output or error results
 
@@ -82,14 +82,14 @@ cargo test --lib commands
 2. ConsoleCommand + ConsoleState → ConsoleCommandHandler
 3. Handler executes command:
    - Console commands: Update state or display info
-   - Module commands: Build ExpectedState YAML → Parse via regent-sdk → Enforce on selected hosts → Display results
+   - Module commands: Build DesiredState YAML → Parse via regent-sdk → Apply on selected hosts → Display results
 4. State changes reflected in prompt for next iteration
 
 ## Dependencies
 
 **regent-sdk** (crates.io, version 0.12): Core automation library providing:
 - ManagedHost and ManagedHostBuilder for host connection management
-- ExpectedState and Attribute types for declarative expected states
+- DesiredState and Attribute types for declarative desired states
 - Module implementations (apt, yum/dnf, pacman, service, command, ping, debug, lineinfile, user, group, cron, hostname, dns, dhcp, iptables, template, ollama)
 - Connection management and SSH handling
 - Template rendering and variable substitution
@@ -101,7 +101,7 @@ cargo test --lib commands
 ## Important Design Patterns
 
 ### Module Execution Pattern
-Module invocations are converted to a regent-sdk ExpectedState YAML description that regent-sdk can parse and enforce:
+Module invocations are converted to a regent-sdk DesiredState YAML description that regent-sdk can parse and apply:
 ```yaml
 # User input: "apt package=nginx state=present"
 # Becomes YAML:
@@ -109,7 +109,7 @@ Module invocations are converted to a regent-sdk ExpectedState YAML description 
 Attributes:
   - Name: Console task
     Timeout: 30
-    Privilege: !None
+    Become: !None
     Detail: !Apt
       Package: 'nginx'
       State: 'Present'

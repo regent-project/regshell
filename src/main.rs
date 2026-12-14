@@ -1,7 +1,7 @@
 use clap::Parser;
-use regent_sdk::hosts::handlers::{ConnectionMethod, TargetUser};
 use regent_sdk::hosts::managed_host::ManagedHost;
 use regent_sdk::hosts::managed_host::ManagedHostBuilder;
+use regent_sdk::hosts::transports::{Connection, TargetUser};
 use regent_sdk::secrets::{SecretProvider, SecretProvidersPoolBuilder};
 use regshell::commands::ConsoleCommandHandler;
 use regshell::parser::ConsoleParser;
@@ -34,14 +34,14 @@ struct Args {
 #[serde(rename_all = "PascalCase")]
 struct ConsoleInventory {
     #[serde(default)]
-    default_connection_method: Option<ConnectionMethod>,
+    default_connection: Option<Connection>,
     hosts: Vec<ManagedHostBuilder>,
 }
 
 fn build_secrets_pool() -> Result<regent_sdk::secrets::SecretProvidersPool, String> {
     SecretProvidersPoolBuilder::new()
-        .add_default_provider("env_var", SecretProvider::env_var())
-        .add_provider("file", SecretProvider::files())
+        .with_default_provider(&SecretProvider::env_var("env_var"))
+        .add_provider(&SecretProvider::files("file"))
         .build()
         .map_err(|details| format!("Failed to build secret providers pool: {}", details))
 }
@@ -54,14 +54,14 @@ async fn connect_inventory(raw_yaml: &str) -> Result<HashMap<String, ManagedHost
     let mut hosts = HashMap::new();
 
     for mut builder in inventory.hosts {
-        if builder.host_connection_method.is_none() {
-            match &inventory.default_connection_method {
-                Some(connection_method) => {
-                    builder.set_connection_method(connection_method.clone());
+        if builder.connection.is_none() {
+            match &inventory.default_connection {
+                Some(connection) => {
+                    builder.set_connection(connection.clone());
                 }
                 None => {
                     return Err(format!(
-                        "No HostConnectionMethod or DefaultConnectionMethod set for host '{}'",
+                        "No Connection or DefaultConnection set for host '{}'",
                         builder.id()
                     ));
                 }
@@ -87,7 +87,7 @@ async fn connect_default_localhost() -> Result<HashMap<String, ManagedHost>, Str
     let builder = ManagedHostBuilder::new(
         "localhost",
         "localhost",
-        Some(ConnectionMethod::Localhost(TargetUser::current_user())),
+        Some(Connection::Localhost(TargetUser::current_user())),
     );
 
     let mut localhost = builder
