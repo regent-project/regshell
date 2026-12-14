@@ -2,8 +2,10 @@
 
 ## What's Changed
 
-- Updated to regent-sdk v0.31.0 (from v0.27.0). In that version a desired
+- Updated to regent-sdk v0.31.1 (from v0.27.0). In that version a desired
   state holds attributes and **actions**, and `Command` is an action.
+- Fix: `lineinfile` removing a line from the middle of a file no longer
+  reports a failure although the line was deleted.
 - The `command` module builds an action that runs every time it is typed,
   as in ansible-console: `command cmd="uptime"`.
 - New `exec` module for a command guarded by a check (regent-sdk's `Exec`
