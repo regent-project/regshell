@@ -1,17 +1,13 @@
-# Release v0.3.0
+# Release v0.4.0
 
 ## What's Changed
 
-### Breaking: standard terminology
-
-- Updated to regent-sdk v0.27.0 (from v0.14.0), which renames its types to
-  the vocabulary of Kubernetes, PowerShell DSC, Ansible and Puppet: module
-  invocations now build a *desired state* (was expected state) and **apply**
-  it (was reach/enforce); the generated YAML uses `Become: !Sudo` (was
-  `Privilege: !WithSudo`).
-
-### Fixes
-
-- The `timeout` parameter is now written as a duration (`timeout=60` gives
-  `60s`; `2m` is also accepted), as current regent-sdk versions expect. Without
-  this, every module invocation failed to parse.
+- Updated to regent-sdk v0.31.0 (from v0.27.0). In that version a desired
+  state holds attributes and **actions**, and `Command` is an action.
+- The `command` module builds an action that runs every time it is typed,
+  as in ansible-console: `command cmd="uptime"`.
+- New `exec` module for a command guarded by a check (regent-sdk's `Exec`
+  attribute): `exec cmd="/opt/app/migrate" creates=/opt/app/.migrated`, or
+  `unless="<command that succeeds when done>"`. It runs only when the guard
+  says the work is not done.
+- After a `command`, each host shows `ran` or `failed`.

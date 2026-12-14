@@ -138,6 +138,7 @@ impl ConsoleCommandHandler {
             "pacman" => Some("!Pacman"),
             "service" => Some("!Service"),
             "command" => Some("!Command"),
+            "exec" => Some("!Exec"),
             "ping" => Some("!Ping"),
             "debug" => Some("!Debug"),
             "lineinfile" => Some("!LineInFile"),
@@ -189,7 +190,13 @@ impl ConsoleCommandHandler {
             yaml.push_str("    Become: !None\n");
         }
 
-        yaml.push_str(&format!("    Detail: {}\n", module_tag));
+        // A command is an action (no check): typed in the console, it runs every time.
+        if module_tag == "!Command" {
+            yaml.push_str("    Always: true\n");
+            yaml.push_str(&format!("    Action: {}\n", module_tag));
+        } else {
+            yaml.push_str(&format!("    Detail: {}\n", module_tag));
+        }
 
         for (key, value) in detail_params {
             yaml.push_str(&format!(
@@ -239,6 +246,13 @@ impl ConsoleCommandHandler {
     }
 
     fn status_text(status: &ManagedHostStatus) -> &'static str {
+        if !status.actions().is_empty() {
+            return if status.failed_actions().is_empty() {
+                "ran"
+            } else {
+                "failed"
+            };
+        }
         if status.is_compliant() {
             "already compliant"
         } else if status.is_non_compliant() {
@@ -274,7 +288,9 @@ Module Execution:
     yum, dnf             Package management (RHEL/CentOS/Fedora)
     pacman               Package management (Arch)
     service              Service management
-    command              Execute shell commands
+    command              Run a shell command (every time: an action)
+    exec                 Run a command unless a guard says it is done
+                         (cmd=..., unless=... or creates=...)
     ping                 Test connectivity
     debug                Display debug information
     lineinfile           Edit lines in files
@@ -290,6 +306,7 @@ Examples:
   apt package=nginx state=present
   service name=nginx state=started enabled=true
   command cmd="uptime"
+  exec cmd="/opt/app/migrate" creates=/opt/app/.migrated
   set my_var my_value
 "#
         .to_string()
@@ -574,7 +591,25 @@ mod tests {
         let yaml = ConsoleCommandHandler::build_desired_state_yaml("!Apt", &params, true);
         let desired_state = regent_sdk::DesiredState::from_raw_yaml(&yaml).unwrap();
 
-        assert_eq!(desired_state.attributes.len(), 1);
+        assert_eq!(desired_state.attributes().count(), 1);
+    }
+
+    #[test]
+    fn test_command_module_is_an_action_run_every_time() {
+        let params = vec![("cmd".to_string(), "uptime".to_string())];
+        let yaml = ConsoleCommandHandler::build_desired_state_yaml("!Command", &params, false);
+        let desired_state = regent_sdk::DesiredState::from_raw_yaml(&yaml).unwrap();
+        assert_eq!(desired_state.attributes().count(), 0);
+        let action = desired_state.actions().next().unwrap();
+        assert_eq!(action.trigger(), regent_sdk::Trigger::Always);
+
+        let params = vec![
+            ("cmd".to_string(), "touch /tmp/x".to_string()),
+            ("creates".to_string(), "/tmp/x".to_string()),
+        ];
+        let yaml = ConsoleCommandHandler::build_desired_state_yaml("!Exec", &params, false);
+        let desired_state = regent_sdk::DesiredState::from_raw_yaml(&yaml).unwrap();
+        assert_eq!(desired_state.attributes().count(), 1);
     }
 
     #[test]

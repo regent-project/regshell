@@ -117,7 +117,9 @@ module (default: 30).
 - **yum**, **dnf**: Package management (RHEL/CentOS/Fedora)
 - **pacman**: Package management (Arch)
 - **service**: Service management
-- **command**: Execute shell commands
+- **command**: Run a shell command, every time (a regent-sdk action)
+- **exec**: Run a command only when its guard says the work is not done
+  (`cmd=...` with `unless=<check command>` or `creates=<path>`)
 - **ping**: Test connectivity
 - **debug**: Display debug information
 - **lineinfile**: Edit lines in files
